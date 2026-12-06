@@ -1,6 +1,32 @@
-.idea
+# Local/editor settings
+.idea/
+.vscode/
+.DS_Store
+
+# Python caches and build artifacts
 __pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local environments and secrets
+.venv/
+venv/
+env/
+ENV/
 .env
-weights
-venv
+.env.*
+!.env.example
+
+# Runtime output and local data
+*.log
+logs/
+weights/
 *.csv
+
+# Backups and temporary editor files
+*.bak
+*.backup
+*~
