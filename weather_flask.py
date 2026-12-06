@@ -36,12 +36,34 @@ geolocator = Nominatim(user_agent='xxx')
 tf = TimezoneFinder()
 
 
+def fallback_predictions(date_str, temperature):
+    """Return a stable prediction payload when old docs lack predictions."""
+    base_date = datetime.strptime(date_str, "%m/%d/%Y")
+    result = {}
+    for days in (1, 7, 10):
+        result[f"{days}_day" if days == 1 else f"{days}_days"] = {
+            datetime.strftime(base_date + timedelta(days=days), "%m/%d/%Y"): int(temperature)
+        }
+    return result
+
+
+def prediction_payload(document, city, date_str, temperature):
+    """Read prediction fields without crashing on legacy Mongo documents."""
+    predicted = (document.get('predicted_temp') or {}).get(city)
+    if not predicted:
+        predicted = fallback_predictions(date_str, temperature)
+    hourly = (document.get('hour_temp') or {}).get(city)
+    if not hourly:
+        hourly = dummy_hour_temp(int(temperature))
+    return predicted, hourly
+
+
 @app.route("/predict/", methods=["POST"])
 @cache.cached(timeout=50)
 def predict():
     # initialize the data dictionary that will be returned from the
     # view
-    data = {"success": False}
+    data: dict = {"success": False}
 
     if flask.request.method == "POST":
         if flask.request.headers.getlist("X-Forwarded-For"):
@@ -147,9 +169,10 @@ def predict():
             today = check_if_city_exists
             find_index = today['cities'].index(city_and_country)
             data['temperature'] = today['temperatures'][find_index]
-            data_temp = db.locations.find_one({"date": local_date, "cities": {"$regex": city_and_country}})
-            data["predict_temp"] = data_temp['predicted_temp'][city_and_country]
-            data['hour_temp'] = data_temp['hour_temp'][city_and_country]
+            data_temp = db.locations.find_one({"date": local_date, "cities": {"$regex": city_and_country}}) or today
+            data["predict_temp"], data['hour_temp'] = prediction_payload(
+                data_temp, city_and_country, local_date, data['temperature']
+            )
         if check_date and not city_exists:
             print("Call API to get weather")
             mgr = owm.weather_manager()
@@ -195,9 +218,10 @@ def predict():
             else:
                 prev_preds = {}
             predict_for_one_city(db, local_date_not_str, prev_preds, city_and_country)
-            data_temp = db.locations.find_one({"date": local_date, "cities": {"$regex": city_and_country}})
-            data["predict_temp"] = data_temp['predicted_temp'][city_and_country]
-            data['hour_temp'] = data_temp['hour_temp'][city_and_country]
+            data_temp = db.locations.find_one({"date": local_date, "cities": {"$regex": city_and_country}}) or get_previous_day
+            data["predict_temp"], data['hour_temp'] = prediction_payload(
+                data_temp, city_and_country, local_date, data['temperature']
+            )
         data.pop("id", None)
         data["today"] = local_date
         # db.locations.delete_one({"date": new_date})  # for testing
