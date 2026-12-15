@@ -222,6 +222,32 @@ def predict():
             data["predict_temp"], data['hour_temp'] = prediction_payload(
                 data_temp, city_and_country, local_date, data['temperature']
             )
+        if not check_date:
+            # The daily App Engine cron can miss a run. Do not return a false
+            # success payload with only location metadata when today's Mongo
+            # document is absent; seed the current city and return usable data.
+            print("No Mongo document for current date; seed it from OpenWeather")
+            mgr = owm.weather_manager()
+            weather = mgr.weather_at_place(city_and_country).weather
+            data['temperature'] = weather.temperature(unit='celsius')['temp']
+            hourly = dummy_hour_temp(int(data['temperature']))
+            db.locations.update_one(
+                {"date": local_date},
+                {"$setOnInsert": {
+                    "date": local_date,
+                    "cities": [city_and_country],
+                    "temperatures": [data['temperature']],
+                    "ip_addresses": [[data['ip']]],
+                    "number_of_cities": 1,
+                    "offsets": {city_and_country: offset},
+                    "hour_temp": {city_and_country: hourly},
+                }},
+                upsert=True,
+            )
+            data["predict_temp"], data['hour_temp'] = prediction_payload(
+                {"date": local_date, "hour_temp": {city_and_country: hourly}},
+                city_and_country, local_date, data['temperature']
+            )
         data.pop("id", None)
         data["today"] = local_date
         # db.locations.delete_one({"date": new_date})  # for testing
